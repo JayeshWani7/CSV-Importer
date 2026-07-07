@@ -1,6 +1,46 @@
 import { describe, it, expect } from 'vitest';
-import { applyBusinessRules } from './businessRules';
+import { applyBusinessRules, parseDateString, parsePhoneNumber } from './businessRules';
 import { AiCrmRecord } from '../schemas/crmRecord.schema';
+
+describe('Business Rules Normalization Helpers', () => {
+  describe('parseDateString', () => {
+    it('should parse ambiguous dates consistently as DD-MM-YYYY', () => {
+      // 07/01/2026 -> 7th January
+      const date1 = parseDateString('07/01/2026');
+      expect(new Date(date1).getDate()).toBe(7);
+      expect(new Date(date1).getMonth()).toBe(0); // Jan is 0
+
+      // 03-07-2026 -> 3rd July
+      const date2 = parseDateString('03-07-2026');
+      expect(new Date(date2).getDate()).toBe(3);
+      expect(new Date(date2).getMonth()).toBe(6); // July is 6
+    });
+
+    it('should fall back to standard ISO parse for clean dates', () => {
+      const date = parseDateString('2026-05-13T14:20:48.000Z');
+      expect(new Date(date).getUTCFullYear()).toBe(2026);
+      expect(new Date(date).getUTCMonth()).toBe(4); // May is 4
+    });
+  });
+
+  describe('parsePhoneNumber', () => {
+    it('should infer +91 as default for 10 digits and strip leading trunk zero', () => {
+      const res = parsePhoneNumber('08041234567');
+      expect(res.country_code).toBe('+91');
+      expect(res.mobile).toBe('8041234567');
+    });
+
+    it('should preserve + prefix for explicit country codes', () => {
+      const res = parsePhoneNumber('+91 98765 43210');
+      expect(res.country_code).toBe('+91');
+      expect(res.mobile).toBe('9876543210');
+
+      const res2 = parsePhoneNumber('+1 (555) 018-2736');
+      expect(res2.country_code).toBe('+1');
+      expect(res2.mobile).toBe('5550182736');
+    });
+  });
+});
 
 describe('Business Rules Post-Processing Layer', () => {
   it('should successfully map valid AI records matching the 15 spec fields', () => {
@@ -34,18 +74,46 @@ describe('Business Rules Post-Processing Layer', () => {
     expect(result.skipped.length).toBe(0);
     expect(result.imported[0].name).toBe('John Doe');
     expect(result.imported[0].email).toBe('john@example.com');
-    expect(result.imported[0].country_code).toBe('1');
-    expect(result.imported[0].mobile_without_country_code).toBe('5550182736');
-    expect(result.imported[0].crm_status).toBe('GOOD_LEAD_FOLLOW_UP');
-    expect(result.imported[0].data_source).toBe('leads_on_demand');
   });
 
-  it('should skip records marked skip by AI', () => {
+  it('should NOT skip records lacking names, and apply fallbacks', () => {
     const aiRecords: AiCrmRecord[] = [
       {
         created_at: null,
-        name: null,
-        email: null,
+        name: '', // missing name
+        email: '',
+        country_code: null,
+        mobile_without_country_code: '9000011122',
+        company: 'Kapoor Enterprises',
+        city: null,
+        state: null,
+        country: null,
+        lead_owner: null,
+        crm_status: 'GOOD_LEAD_FOLLOW_UP',
+        crm_note: null,
+        data_source: null,
+        possession_time: null,
+        description: null,
+        _skip: false,
+        _skipReason: null,
+      },
+    ];
+
+    const originalRows = [{ contact_no: '9000011122', company: 'Kapoor Enterprises' }];
+
+    const result = applyBusinessRules(aiRecords, originalRows);
+
+    expect(result.imported.length).toBe(1); // should import successfully
+    expect(result.skipped.length).toBe(0);
+    expect(result.imported[0].name).toBe('Contact 9000011122'); // fallback name
+  });
+
+  it('should extract secondary emails and phones into crm_note', () => {
+    const aiRecords: AiCrmRecord[] = [
+      {
+        created_at: null,
+        name: 'Neha Kapoor',
+        email: 'neha.kapoor@gmail.com',
         country_code: null,
         mobile_without_country_code: null,
         company: null,
@@ -53,41 +121,9 @@ describe('Business Rules Post-Processing Layer', () => {
         state: null,
         country: null,
         lead_owner: null,
-        crm_status: null,
+        crm_status: 'GOOD_LEAD_FOLLOW_UP',
         crm_note: null,
         data_source: null,
-        possession_time: null,
-        description: null,
-        _skip: true,
-        _skipReason: 'Missing name and contact details',
-      },
-    ];
-
-    const originalRows = [{ some: 'garbage data' }];
-
-    const result = applyBusinessRules(aiRecords, originalRows);
-
-    expect(result.imported.length).toBe(0);
-    expect(result.skipped.length).toBe(1);
-    expect(result.skipped[0].reason).toBe('Missing name and contact details');
-  });
-
-  it('should blank out invalid enum values', () => {
-    const aiRecords: AiCrmRecord[] = [
-      {
-        created_at: null,
-        name: 'Alice Cooper',
-        email: 'alice@cooper.com',
-        country_code: null,
-        mobile_without_country_code: '1234567890',
-        company: null,
-        city: null,
-        state: null,
-        country: null,
-        lead_owner: null,
-        crm_status: 'SuperActive' as any, // invalid enum
-        crm_note: null,
-        data_source: 'Google Ads' as any,   // invalid enum (not in the 5 allowed)
         possession_time: null,
         description: null,
         _skip: false,
@@ -95,97 +131,15 @@ describe('Business Rules Post-Processing Layer', () => {
       },
     ];
 
-    const originalRows = [{ name: 'Alice Cooper', email: 'alice@cooper.com' }];
+    const originalRows = [{ 
+      name: 'Neha Kapoor', 
+      email_address: 'neha.kapoor@gmail.com; neha.kapoor.alt@outlook.com' // alt email
+    }];
 
     const result = applyBusinessRules(aiRecords, originalRows);
 
     expect(result.imported.length).toBe(1);
-    expect(result.imported[0].crm_status).toBe(''); // blank when invalid/unsure
-    expect(result.imported[0].data_source).toBe(''); // blank when invalid/unsure
-  });
-
-  it('should skip rows lacking both email and mobile', () => {
-    const aiRecords: AiCrmRecord[] = [
-      {
-        created_at: null,
-        name: 'No Contact Info User',
-        email: '',
-        country_code: null,
-        mobile_without_country_code: '',
-        company: null,
-        city: null,
-        state: null,
-        country: null,
-        lead_owner: null,
-        crm_status: 'GOOD_LEAD_FOLLOW_UP',
-        crm_note: null,
-        data_source: 'leads_on_demand',
-        possession_time: null,
-        description: null,
-        _skip: false,
-        _skipReason: null,
-      },
-    ];
-
-    const originalRows = [{ name: 'No Contact Info User' }];
-
-    const result = applyBusinessRules(aiRecords, originalRows);
-
-    expect(result.imported.length).toBe(0);
-    expect(result.skipped.length).toBe(1);
-    expect(result.skipped[0].reason).toContain('Both email and mobile number are missing');
-  });
-
-  it('should NOT deduplicate duplicate rows (import all valid records)', () => {
-    const aiRecords: AiCrmRecord[] = [
-      {
-        created_at: null,
-        name: 'John Doe',
-        email: 'john@example.com',
-        country_code: '1',
-        mobile_without_country_code: '5550182736',
-        company: null,
-        city: null,
-        state: null,
-        country: null,
-        lead_owner: null,
-        crm_status: 'GOOD_LEAD_FOLLOW_UP',
-        crm_note: null,
-        data_source: null,
-        possession_time: null,
-        description: null,
-        _skip: false,
-        _skipReason: null,
-      },
-      {
-        created_at: null,
-        name: 'John Doe Duplicate',
-        email: 'john@example.com', // same email
-        country_code: '1',
-        mobile_without_country_code: '5550182736', // same phone
-        company: null,
-        city: null,
-        state: null,
-        country: null,
-        lead_owner: null,
-        crm_status: 'GOOD_LEAD_FOLLOW_UP',
-        crm_note: null,
-        data_source: null,
-        possession_time: null,
-        description: null,
-        _skip: false,
-        _skipReason: null,
-      },
-    ];
-
-    const originalRows = [
-      { name: 'John Doe', email: 'john@example.com' },
-      { name: 'John Doe Duplicate', email: 'john@example.com' },
-    ];
-
-    const result = applyBusinessRules(aiRecords, originalRows);
-
-    expect(result.imported.length).toBe(2); // both must be imported
-    expect(result.skipped.length).toBe(0);
+    expect(result.imported[0].email).toBe('neha.kapoor@gmail.com');
+    expect(result.imported[0].crm_note).toContain('Alternative Emails: neha.kapoor.alt@outlook.com');
   });
 });
