@@ -21,7 +21,7 @@ export type DataSource = typeof DATA_SOURCES[number];
 // The core CRM schema matching the 15 spec fields
 export const crmRecordSchema = z.object({
   created_at: z.string().nullable().or(z.literal('')),
-  name: z.string().trim().min(1, 'Name is required'),
+  name: z.string().trim().nullable().or(z.literal('')),
   email: z.string().trim().email('Invalid email format').nullable().or(z.literal('')),
   country_code: z.string().trim().nullable().or(z.literal('')),
   mobile_without_country_code: z.string().trim().regex(/^\d*$/, 'Mobile must contain digits only').nullable().or(z.literal('')),

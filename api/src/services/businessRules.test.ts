@@ -148,7 +148,7 @@ describe('Business Rules Post-Processing Layer', () => {
 
     expect(result.imported.length).toBe(1); // should import successfully
     expect(result.skipped.length).toBe(0);
-    expect(result.imported[0].name).toBe('Contact 9000011122'); // fallback name
+    expect(result.imported[0].name).toBe(''); // empty name, no fallback placeholder
   });
 
   it('should extract secondary emails and phones into crm_note with distinct labels', () => {
@@ -367,7 +367,7 @@ describe('Lead Parser Regression Tests', () => {
     expect(record.email).toBe('');
     expect(record.mobile_without_country_code).toBe('9000011122');
     expect(record.company).toBe('Kapoor Enterprises');
-    expect(record.name).toBe('Contact 9000011122');
+    expect(record.name).toBe(''); // empty name, no fallback placeholder
   });
 
   it('Ramesh Iyer Regression: real phone number extracted from crm_note, owner email excluded', () => {

@@ -522,20 +522,11 @@ export function applyBusinessRules(
     }
 
     if (!name || isOwnerName) {
-      name = ''; // reset to trigger fallbacks
+      name = ''; // reset to trigger fallback name from columns
       const originalRowKeys = Object.keys(originalRow);
       const nameKey = originalRowKeys.find(k => /full_name|^name$|^person$|^lead$/i.test(k));
       if (nameKey && originalRow[nameKey]) {
         name = String(originalRow[nameKey]).trim();
-      }
-    }
-    if (!name) {
-      if (email) {
-        name = email.split('@')[0];
-      } else if (mobile) {
-        name = `Contact ${mobile}`;
-      } else {
-        name = 'Unknown Lead';
       }
     }
 
