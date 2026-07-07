@@ -1,26 +1,39 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8fafc;
+  --foreground: #1e293b;
+  --card-bg: rgba(255, 255, 255, 0.6);
+  --card-border: rgba(226, 232, 240, 0.8);
+  --header-bg: rgba(255, 255, 255, 0.7);
+  --table-header-bg: rgba(241, 245, 249, 0.4);
+}
+
+.dark {
+  --background: #07090e;
+  --foreground: #f1f5f9;
+  --card-bg: rgba(15, 23, 42, 0.4);
+  --card-border: rgba(30, 41, 59, 0.8);
+  --header-bg: rgba(7, 9, 14, 0.7);
+  --table-header-bg: rgba(15, 23, 42, 0.2);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-card-bg: var(--card-bg);
+  --color-card-border: var(--card-border);
+  --color-header-bg: var(--header-bg);
+  --color-table-header-bg: var(--table-header-bg);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
