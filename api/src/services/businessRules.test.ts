@@ -108,7 +108,7 @@ describe('Business Rules Post-Processing Layer', () => {
     expect(result.imported[0].name).toBe('Contact 9000011122'); // fallback name
   });
 
-  it('should extract secondary emails and phones into crm_note', () => {
+  it('should extract secondary emails and phones into crm_note with distinct labels', () => {
     const aiRecords: AiCrmRecord[] = [
       {
         created_at: null,
@@ -140,6 +140,41 @@ describe('Business Rules Post-Processing Layer', () => {
 
     expect(result.imported.length).toBe(1);
     expect(result.imported[0].email).toBe('neha.kapoor@gmail.com');
-    expect(result.imported[0].crm_note).toContain('Alternative Emails: neha.kapoor.alt@outlook.com');
+    expect(result.imported[0].crm_note).toContain('Alt email: neha.kapoor.alt@outlook.com');
+  });
+
+  it('should prioritize columns correctly and prevent low priority columns from superseding high priority ones', () => {
+    const aiRecords: AiCrmRecord[] = [
+      {
+        created_at: null,
+        name: 'Neha Kapoor',
+        email: '',
+        country_code: null,
+        mobile_without_country_code: null,
+        company: null,
+        city: null,
+        state: null,
+        country: null,
+        lead_owner: null,
+        crm_status: 'GOOD_LEAD_FOLLOW_UP',
+        crm_note: null,
+        data_source: null,
+        possession_time: null,
+        description: null,
+        _skip: false,
+        _skipReason: null,
+      },
+    ];
+
+    const originalRows = [{
+      alt_email: 'neha.kapoor.alt@outlook.com', // low priority
+      email: 'neha.k@yahoo.com' // high priority
+    }];
+
+    const result = applyBusinessRules(aiRecords, originalRows);
+
+    expect(result.imported.length).toBe(1);
+    expect(result.imported[0].email).toBe('neha.k@yahoo.com'); // high priority first
+    expect(result.imported[0].crm_note).toContain('Alt email: neha.kapoor.alt@outlook.com'); // low priority in note
   });
 });

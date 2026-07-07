@@ -101,25 +101,73 @@ export function applyBusinessRules(
   aiRecords.forEach((aiRecord, index) => {
     const originalRow = originalRows[index] || {};
     
-    // Find all phone numbers and emails inside the raw originalRow to capture alternate contacts
-    const allOriginalPhones: string[] = [];
-    const allOriginalEmails: string[] = [];
+    // Deterministic Candidate Extraction Arrays (High vs. Low Priority Keys)
+    const highPriorityEmails: string[] = [];
+    const lowPriorityEmails: string[] = [];
+    const highPriorityPhones: string[] = [];
+    const lowPriorityPhones: string[] = [];
 
     Object.keys(originalRow).forEach((key) => {
       const val = originalRow[key];
       if (val !== undefined && val !== null && val !== '') {
         const strVal = String(val).trim();
-        // Match phone keys (including mobile, whatsapp, tel, contact)
-        if (/phone|mobile|tel|cell|contact|whatsapp/i.test(key)) {
-          // Split by common delimiters
-          const splitParts = strVal.split(/[,;\/\s]+/).map(p => p.trim()).filter(Boolean);
-          allOriginalPhones.push(...splitParts);
-        } else if (/email|mail/i.test(key)) {
-          const splitParts = strVal.split(/[,;\s]+/).map(p => p.trim()).filter(Boolean);
-          allOriginalEmails.push(...splitParts);
-        }
+        if (!strVal) return;
+
+        const isLowPriority = /alt|sec|other|backup|work|home/i.test(key);
+
+        // Split on typical list delimiters, but NOT spaces (phone numbers may contain spaces)
+        const parts = strVal.split(/[,;\/\r\n]+/).map(p => p.trim()).filter(Boolean);
+
+        parts.forEach((part) => {
+          // Identify if value itself is an email
+          const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(part) || part.includes('@');
+          
+          if (isEmail) {
+            if (isLowPriority) {
+              lowPriorityEmails.push(part);
+            } else {
+              highPriorityEmails.push(part);
+            }
+          } else {
+            // Check if key or value structure suggests a phone number
+            const containsDigits = /\d/.test(part);
+            const isPhoneKey = /phone|mobile|^tel$|cell|whatsapp|mob|^contact/i.test(key) && !/email|mail/i.test(key);
+            
+            if (isPhoneKey || containsDigits) {
+              if (isLowPriority) {
+                lowPriorityPhones.push(part);
+              } else {
+                highPriorityPhones.push(part);
+              }
+            }
+          }
+        });
       }
     });
+
+    // Consolidate unique candidate items
+    const uniqueEmails = Array.from(new Set([...highPriorityEmails, ...lowPriorityEmails]));
+    const uniquePhones = Array.from(new Set([...highPriorityPhones, ...lowPriorityPhones]));
+
+    // AI Provider backup check: ensure we didn't miss something parsed by LLM
+    if (aiRecord.email) {
+      const cleanAiEmail = aiRecord.email.trim().toLowerCase();
+      if (cleanAiEmail && !uniqueEmails.some(e => e.toLowerCase() === cleanAiEmail)) {
+        uniqueEmails.push(cleanAiEmail);
+      }
+    }
+    if (aiRecord.mobile_without_country_code) {
+      const cleanInput = (aiRecord.country_code ? `+${aiRecord.country_code}` : '') + aiRecord.mobile_without_country_code;
+      const cleanAiPhone = cleanInput.trim().replace(/[^\d+]/g, '');
+      const digitsOnly = cleanAiPhone.replace(/\D/g, '');
+      const hasMatch = uniquePhones.some(p => {
+        const pDigits = p.replace(/\D/g, '');
+        return pDigits.includes(digitsOnly) || digitsOnly.includes(pDigits);
+      });
+      if (cleanAiPhone && !hasMatch && digitsOnly.length > 5) {
+        uniquePhones.push(cleanAiPhone);
+      }
+    }
 
     // 1. Initial AI skip check
     if (aiRecord._skip) {
@@ -130,33 +178,23 @@ export function applyBusinessRules(
       return;
     }
 
-    // Determine primary email
+    // Determine primary email and alternate emails
     let email = '';
-    const extraEmails: string[] = [];
-    if (allOriginalEmails.length > 0) {
-      email = allOriginalEmails[0].toLowerCase();
-      extraEmails.push(...allOriginalEmails.slice(1));
-    } else if (aiRecord.email) {
-      const emailParts = aiRecord.email.split(/[,;\s]+/).map(p => p.trim()).filter(Boolean);
-      email = emailParts[0].toLowerCase();
-      extraEmails.push(...emailParts.slice(1));
+    const altEmails: string[] = [];
+    if (uniqueEmails.length > 0) {
+      email = uniqueEmails[0].toLowerCase();
+      altEmails.push(...uniqueEmails.slice(1));
     }
 
-    // Determine primary phone and country code
+    // Determine primary mobile and alternate phones
     let country_code = '';
     let mobile = '';
-    const extraMobiles: string[] = [];
-
-    if (allOriginalPhones.length > 0) {
-      const parsedPrimary = parsePhoneNumber(allOriginalPhones[0]);
+    const altPhones: string[] = [];
+    if (uniquePhones.length > 0) {
+      const parsedPrimary = parsePhoneNumber(uniquePhones[0]);
       country_code = parsedPrimary.country_code;
       mobile = parsedPrimary.mobile;
-      extraMobiles.push(...allOriginalPhones.slice(1));
-    } else if (aiRecord.mobile_without_country_code) {
-      const cleanInput = (aiRecord.country_code ? `+${aiRecord.country_code}` : '') + aiRecord.mobile_without_country_code;
-      const parsedPrimary = parsePhoneNumber(cleanInput);
-      country_code = parsedPrimary.country_code;
-      mobile = parsedPrimary.mobile;
+      altPhones.push(...uniquePhones.slice(1));
     }
 
     // 2. Name validation: do NOT skip on missing name. Fallback instead!
@@ -188,8 +226,8 @@ export function applyBusinessRules(
     if (email) {
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(email)) {
-        // If email is malformed, move it to notes and blank it out
-        extraEmails.unshift(email);
+        // If email is malformed, move it to alternate emails and blank it out
+        altEmails.unshift(email);
         email = '';
         
         // Re-check: if mobile is also missing now, we must skip
@@ -225,16 +263,16 @@ export function applyBusinessRules(
       }
     }
 
-    // 8. Append alternate contacts (Rule 5) to notes
+    // 8. Append alternate contacts (Rule 5) to notes with separate, distinct labels
     let notesList: string[] = [];
     if (aiRecord.crm_note) {
       notesList.push(aiRecord.crm_note.trim());
     }
-    if (extraEmails.length > 0) {
-      notesList.push(`Alternative Emails: ${extraEmails.join(', ')}`);
+    if (altEmails.length > 0) {
+      notesList.push(`Alt email: ${altEmails.join(', ')}`);
     }
-    if (extraMobiles.length > 0) {
-      notesList.push(`Alternative Phones: ${extraMobiles.join(', ')}`);
+    if (altPhones.length > 0) {
+      notesList.push(`Alt phone: ${altPhones.join(', ')}`);
     }
     const crm_note = notesList.join(' | ').replace(/[\r\n]+/g, ' ').trim();
 

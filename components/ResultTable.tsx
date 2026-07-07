@@ -202,7 +202,7 @@ export default function ResultTable({ imported, skipped }: ResultTableProps) {
                           <td className="px-5 py-4 text-sm font-semibold text-slate-600 dark:text-slate-400">
                             {record.country_code ? (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-xs">
-                                +{record.country_code}
+                                {record.country_code}
                               </span>
                             ) : (
                               <span className="text-slate-300 dark:text-slate-700 italic text-xs">none</span>
