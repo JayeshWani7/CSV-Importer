@@ -177,7 +177,7 @@ export default function Home() {
     }, intervalTime);
 
     try {
-      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || '';
       const response = await fetch(`${apiBaseUrl}/api/import`, {
         method: 'POST',
         headers: {

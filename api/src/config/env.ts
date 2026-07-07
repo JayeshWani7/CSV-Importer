@@ -1,8 +1,15 @@
 import dotenv from 'dotenv';
 import path from 'path';
 
-// Load env variables from .env file
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+// Load env variables safely in different runtimes
+if (typeof process !== 'undefined' && process.cwd) {
+  try {
+    dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+    dotenv.config({ path: path.resolve(process.cwd(), 'api/.env') });
+  } catch (e) {
+    // Ignore error in serverless environments where file system is read-only
+  }
+}
 
 export const env = {
   PORT: parseInt(process.env.PORT || '4000', 10),
