@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { importRequestSchema } from '../../../api/src/schemas/crmRecord.schema';
 import { getAIProvider } from '../../../api/src/services/aiProvider';
-import { applyBusinessRules } from '../../../api/src/services/businessRules';
+import { applyBusinessRules, sanitizeRowsForAi } from '../../../api/src/services/businessRules';
 import { chunkArray } from '../../../api/src/services/batching';
 import { env } from '../../../api/src/config/env';
 
@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
     let retriedBatches = 0;
 
     const allAiRecords: any[] = [];
+    const succeededOriginalRows: Record<string, any>[] = [];
     const skippedFromFailedBatches: { originalRow: any; reason: string }[] = [];
 
     const aiProvider = getAIProvider();
@@ -49,13 +50,17 @@ export async function POST(req: NextRequest) {
           }
           attempts++;
 
-          const mappedBatch = await aiProvider.extractBatch(headers, batchRows);
+          // Sanitize rows in this batch before passing to the AI
+          const sanitizedBatchRows = sanitizeRowsForAi(headers, batchRows);
+
+          const mappedBatch = await aiProvider.extractBatch(headers, sanitizedBatchRows);
           
           if (mappedBatch.length !== batchRows.length) {
             throw new Error(`AI returned row mismatch: expected ${batchRows.length}, got ${mappedBatch.length}`);
           }
 
           allAiRecords.push(...mappedBatch);
+          succeededOriginalRows.push(...batchRows);
           batchSuccess = true;
           succeededBatches++;
         } catch (err: any) {
@@ -77,7 +82,8 @@ export async function POST(req: NextRequest) {
     // 2. Apply business rules post-AI
     const { imported, skipped: skippedFromRules } = applyBusinessRules(
       allAiRecords,
-      rows.filter((_, idx) => idx < allAiRecords.length)
+      succeededOriginalRows,
+      headers
     );
 
     const allSkipped = [...skippedFromRules, ...skippedFromFailedBatches];
